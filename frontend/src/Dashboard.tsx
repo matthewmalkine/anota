@@ -258,7 +258,7 @@ export function Dashboard() {
         <div>
           <strong>Menos repetição. Mais precisão.</strong>
           <p>
-            Use seus modelos YOLO ou um prompt com GPT para gerar sugestões.
+            Use seus modelos YOLO ou escolha OpenAI, Gemini ou Claude para gerar sugestões.
             Você revisa e decide o que salvar.
           </p>
         </div>

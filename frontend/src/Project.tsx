@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import {
+  Link,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
 import {
   Archive,
   ArrowLeft,
@@ -10,6 +15,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Cpu,
+  Code2,
   Download,
   FileArchive,
   FolderOpen,
@@ -30,6 +36,7 @@ import {
 } from "lucide-react";
 import { api, errorMessage, fileUrl, json } from "./api";
 import { ImportSummary, ZipUpload } from "./ZipUpload";
+import { DeleteConfirm } from "./DeleteConfirm";
 import type {
   Binding,
   DetectionModel,
@@ -160,6 +167,14 @@ function ImageGrid({
     [predict, setPredict] = useState(false),
     [exporting, setExporting] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [deleting, setDeleting] = useState<ImagePage["items"][number] | null>(
+    null,
+  );
+  const [deletingSelected, setDeletingSelected] = useState(false);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkDone, setBulkDone] = useState(0);
+  const client = useQueryClient();
+  const toast = useToast();
   const query = useQuery({
     queryKey: ["images", project.id, page, q, status],
     queryFn: () =>
@@ -170,21 +185,90 @@ function ImageGrid({
   });
   const images = query.data?.items || [];
   const selectedCount = selected.size;
+  const selectedOnPage = images.filter((image) =>
+    selected.has(image.id),
+  ).length;
+  const allOnPageSelected =
+    images.length > 0 && selectedOnPage === images.length;
+  const deleteSelected = async () => {
+    const ids = [...selected];
+    const removed: string[] = [];
+    let failure: string | null = null;
+    setBulkBusy(true);
+    setBulkDone(0);
+    for (const id of ids) {
+      try {
+        await api(`/projects/${project.id}/images/${id}`, { method: "DELETE" });
+        removed.push(id);
+        setBulkDone(removed.length);
+      } catch (error) {
+        failure = errorMessage(error);
+        break;
+      }
+    }
+    if (removed.length) {
+      const removedIds = new Set(removed);
+      setSelected((old) => {
+        const next = new Set(old);
+        for (const id of removedIds) next.delete(id);
+        return next;
+      });
+      if (page > 1 && images.every((image) => removedIds.has(image.id)))
+        setPage(1);
+      void client.invalidateQueries({ queryKey: ["images", project.id] });
+      void client.invalidateQueries({ queryKey: ["project", project.id] });
+      void client.invalidateQueries({ queryKey: ["projects"] });
+    }
+    setBulkBusy(false);
+    setDeletingSelected(false);
+    toast(
+      failure
+        ? `${removed.length} de ${ids.length} imagens excluídas. ${failure}`
+        : `${removed.length} imagens excluídas.`,
+      Boolean(failure),
+    );
+  };
   return (
     <>
       <div className="dataset-toolbar">
         <div className="toolbar-controls">
-          <div className="search-box">
-            <Search size={16} />
-            <input
-              aria-label="Buscar imagens"
-              placeholder="Buscar imagem…"
-              value={q}
-              onChange={(e) => {
-                setQ(e.target.value);
-                setPage(1);
-              }}
-            />
+          <div className="image-search-controls">
+            <div className="search-box">
+              <Search size={16} />
+              <input
+                aria-label="Buscar imagens"
+                placeholder="Buscar imagem…"
+                value={q}
+                onChange={(e) => {
+                  setQ(e.target.value);
+                  setPage(1);
+                }}
+              />
+            </div>
+            <label className="select-page-images">
+              <input
+                type="checkbox"
+                ref={(node) => {
+                  if (node)
+                    node.indeterminate =
+                      selectedOnPage > 0 && !allOnPageSelected;
+                }}
+                checked={allOnPageSelected}
+                disabled={!images.length}
+                onChange={(event) => {
+                  const checked = event.target.checked;
+                  setSelected((old) => {
+                    const next = new Set(old);
+                    for (const image of images) {
+                      if (checked) next.add(image.id);
+                      else next.delete(image.id);
+                    }
+                    return next;
+                  });
+                }}
+              />
+              Selecionar todas desta página
+            </label>
           </div>
           <label className="filter-select">
             <SlidersHorizontal size={15} />
@@ -237,8 +321,16 @@ function ImageGrid({
           <button onClick={() => setPredict(true)} disabled={project.archived}>
             Pré-anotar seleção <Sparkles size={14} />
           </button>
+          {project.can_manage && !project.archived && (
+            <button
+              className="selection-delete"
+              onClick={() => setDeletingSelected(true)}
+            >
+              Excluir selecionadas <Trash2 size={14} />
+            </button>
+          )}
           <button onClick={() => setSelected(new Set())}>
-            Limpar <X size={14} />
+            Limpar seleção <X size={14} />
           </button>
         </div>
       )}
@@ -311,6 +403,16 @@ function ImageGrid({
                     />
                   </div>
                 </div>
+                {project.can_manage && !project.archived && (
+                  <button
+                    className="image-delete icon-button"
+                    aria-label={`Excluir imagem ${image.relative_path}`}
+                    title="Excluir imagem"
+                    onClick={() => setDeleting(image)}
+                  >
+                    <Trash2 size={16} />
+                  </button>
+                )}
               </div>
             ))}
           </div>
@@ -403,6 +505,64 @@ function ImageGrid({
             onJobs();
           }}
         />
+      )}
+      {deleting && (
+        <DeleteConfirm
+          name={deleting.relative_path}
+          kind="Imagem"
+          detail="A anotação, o TXT e as sugestões desta imagem também serão removidos."
+          endpoint={`/projects/${project.id}/images/${deleting.id}`}
+          onClose={() => setDeleting(null)}
+          onDeleted={() => {
+            setSelected((old) => {
+              const next = new Set(old);
+              next.delete(deleting.id);
+              return next;
+            });
+            setDeleting(null);
+            if (images.length === 1 && page > 1) setPage(page - 1);
+            void client.invalidateQueries({ queryKey: ["images", project.id] });
+            void client.invalidateQueries({
+              queryKey: ["project", project.id],
+            });
+            void client.invalidateQueries({ queryKey: ["projects"] });
+          }}
+        />
+      )}
+      {deletingSelected && (
+        <Modal
+          title={`Excluir ${selectedCount} imagens selecionadas?`}
+          onClose={() => {
+            if (!bulkBusy) setDeletingSelected(false);
+          }}
+        >
+          <p>
+            As imagens selecionadas, suas anotações, TXTs e sugestões serão
+            excluídos permanentemente. A seleção pode incluir imagens de outras
+            páginas.
+          </p>
+          {bulkBusy && (
+            <p aria-live="polite">
+              Excluindo {bulkDone} de {selectedCount} imagens…
+            </p>
+          )}
+          <div className="modal-actions">
+            <Button
+              variant="secondary"
+              onClick={() => setDeletingSelected(false)}
+              disabled={bulkBusy}
+            >
+              Cancelar
+            </Button>
+            <Button
+              variant="danger"
+              busy={bulkBusy}
+              onClick={() => void deleteSelected()}
+            >
+              <Trash2 size={16} /> Excluir selecionadas
+            </Button>
+          </div>
+        </Modal>
       )}
     </>
   );
@@ -638,8 +798,37 @@ function LabelsPanel({
   labels: Label[];
 }) {
   const [editing, setEditing] = useState<Label | "new" | null>(null);
+  const [mode, setMode] = useState<"visual" | "code">("visual");
+  const [xml, setXml] = useState("");
+  const [codeError, setCodeError] = useState("");
+  const [applyingCode, setApplyingCode] = useState(false);
   const toast = useToast(),
     client = useQueryClient();
+  const editAsCode = () => {
+    setXml(formatLabelConfig(labels.filter((label) => !label.archived)));
+    setCodeError("");
+    setMode("code");
+  };
+  const applyCode = async () => {
+    setCodeError("");
+    let definitions: LabelDefinition[];
+    try {
+      definitions = parseLabelConfig(xml);
+    } catch (error) {
+      setCodeError(errorMessage(error));
+      return;
+    }
+    setApplyingCode(true);
+    try {
+      await api(`/projects/${project.id}/labels/config`, json("PUT", { labels: definitions }));
+      await client.invalidateQueries({ queryKey: ["labels", project.id] });
+      toast(`Configuração aplicada: ${definitions.length} labels ativas.`);
+    } catch (error) {
+      setCodeError(errorMessage(error));
+    } finally {
+      setApplyingCode(false);
+    }
+  };
   const archive = async (label: Label) => {
     try {
       await api(
@@ -666,16 +855,38 @@ function LabelsPanel({
             permanente.
           </p>
         </div>
-        {project.can_manage && (
+        <div className="label-mode-toggle" role="group" aria-label="Modo de configuração das labels">
+          <button className={mode === "visual" ? "selected" : ""} onClick={() => setMode("visual")} type="button">Visual</button>
+          <button className={mode === "code" ? "selected" : ""} onClick={editAsCode} type="button"><Code2 size={14} /> Código</button>
+        </div>
+        {project.can_manage && mode === "visual" && (
           <Button onClick={() => setEditing("new")} disabled={project.archived}>
             <Plus size={16} /> Nova label
           </Button>
         )}
       </div>
-      {labels.length ? (
+      {mode === "code" ? (
+        <div className="label-code-editor">
+          <p>Edite o XML no formato do Label Studio. Ao aplicar, as labels deste código ficam ativas; labels existentes que saírem do código serão arquivadas para preservar anotações e índices YOLO.</p>
+          <textarea
+            aria-label="Código XML das labels"
+            spellCheck={false}
+            value={xml}
+            onChange={(event) => { setXml(event.target.value); setCodeError(""); }}
+            disabled={!project.can_manage || project.archived || applyingCode}
+          />
+          {codeError && <div className="inline-error" role="alert">{codeError}</div>}
+          {project.can_manage && (
+            <div className="label-code-actions">
+              <Button onClick={() => void applyCode()} busy={applyingCode} disabled={project.archived}>Aplicar código</Button>
+            </div>
+          )}
+        </div>
+      ) : labels.length ? (
         <div className="label-table">
           <div className="table-head">
             <span>LABEL</span>
+            <span>ATALHO</span>
             <span>ÍNDICE YOLO</span>
             <span>ESTADO</span>
             <span />
@@ -689,6 +900,7 @@ function LabelsPanel({
                 />
                 <strong>{label.name}</strong>
               </span>
+              <code>{label.hotkey?.toUpperCase() || "—"}</code>
               <code>{label.class_index}</code>
               <span className={`badge ${label.archived ? "" : "ready"}`}>
                 {label.archived ? "Arquivada" : "Ativa"}
@@ -735,6 +947,46 @@ function LabelsPanel({
   );
 }
 
+type LabelDefinition = { name: string; color: string; hotkey: string | null };
+
+function escapeXml(value: string) {
+  return value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+
+function formatLabelConfig(labels: Label[]) {
+  const items = labels.map((label) => `    <Label value="${escapeXml(label.name)}" background="${label.color}"${label.hotkey ? ` hotkey="${label.hotkey}"` : ""} />`).join("\n");
+  return `<View>\n  <Image name="image" value="$image"/>\n  <RectangleLabels name="label" toName="image">\n${items}\n  </RectangleLabels>\n</View>`;
+}
+
+function parseLabelConfig(source: string): LabelDefinition[] {
+  const document = new DOMParser().parseFromString(source, "application/xml");
+  if (document.getElementsByTagName("parsererror").length || document.documentElement.tagName !== "View") {
+    throw new Error("XML inválido. Use uma configuração iniciada por <View> e encerrada por </View>.");
+  }
+  const controls = Array.from(document.getElementsByTagName("RectangleLabels"));
+  if (controls.length !== 1) throw new Error("O código precisa conter exatamente um bloco <RectangleLabels>.");
+  const labels = Array.from(controls[0].children)
+    .filter((element) => element.tagName === "Label")
+    .map((element): LabelDefinition => {
+      const name = element.getAttribute("value")?.trim() || "";
+      const color = element.getAttribute("background") || "#6d66dc";
+      const hotkey = element.getAttribute("hotkey")?.trim().toLowerCase() || null;
+      if (!name) throw new Error("Cada <Label> precisa de um atributo value com nome.");
+      if (name.length > 100) throw new Error(`O nome "${name.slice(0, 24)}…" excede 100 caracteres.`);
+      if (!/^#[\da-f]{6}$/i.test(color)) throw new Error(`A cor da label "${name}" deve estar no formato #RRGGBB.`);
+      if (hotkey && !/^[a-z0-9]$/.test(hotkey)) throw new Error(`O atalho da label "${name}" deve ser uma letra ou número.`);
+      return { name, color, hotkey };
+    });
+  if (labels.length > 300) throw new Error("O limite é de 300 labels por projeto.");
+  if (new Set(labels.map((label) => label.name.toLocaleLowerCase())).size !== labels.length) {
+    throw new Error("O código contém nomes de labels repetidos.");
+  }
+  if (new Set(labels.flatMap((label) => label.hotkey ? [label.hotkey] : [])).size !== labels.filter((label) => label.hotkey).length) {
+    throw new Error("O código contém teclas de atalho repetidas.");
+  }
+  return labels;
+}
+
 function LabelModal({
   projectId,
   label,
@@ -746,6 +998,7 @@ function LabelModal({
 }) {
   const [name, setName] = useState(label?.name || ""),
     [color, setColor] = useState(label?.color || "#6d66dc"),
+    [hotkey, setHotkey] = useState(label?.hotkey || ""),
     [busy, setBusy] = useState(false);
   const client = useQueryClient(),
     toast = useToast();
@@ -755,7 +1008,7 @@ function LabelModal({
     try {
       await api(
         `/projects/${projectId}/labels${label ? `/${label.id}` : ""}`,
-        json(label ? "PATCH" : "POST", { name, color }),
+        json(label ? "PATCH" : "POST", { name, color, hotkey: hotkey || null }),
       );
       await client.invalidateQueries({ queryKey: ["labels", projectId] });
       toast(label ? "Label atualizada." : "Label criada.");
@@ -782,6 +1035,27 @@ function LabelModal({
             maxLength={100}
             placeholder="Ex.: pessoa"
           />
+        </label>
+        <label>
+          Tecla de atalho
+          <input
+            aria-label="Tecla de atalho"
+            value={hotkey}
+            onChange={(event) =>
+              setHotkey(
+                event.target.value
+                  .slice(-1)
+                  .replace(/[^a-z0-9]/i, "")
+                  .toLowerCase(),
+              )
+            }
+            maxLength={1}
+            placeholder="Opcional, de A a Z ou 0 a 9"
+          />
+          <small>
+            Pressione esta tecla no editor para escolher a label das próximas
+            caixas.
+          </small>
         </label>
         <label>
           Cor da caixa
@@ -831,7 +1105,7 @@ export function PredictModal({
   onClose: () => void;
   onStarted: () => void;
 }) {
-  const [source, setSource] = useState<"local" | "openai">("local"),
+  const [source, setSource] = useState<"local" | "openai" | "gemini" | "claude">("local"),
     [scope, setScope] = useState(selectedIds.length ? "selected" : "pending");
   const [modelId, setModelId] = useState(""),
     [prompt, setPrompt] = useState(project.prompt),
@@ -889,15 +1163,22 @@ export function PredictModal({
             <strong>Modelo local</strong>
             <span>YOLO · PyTorch / ONNX · CPU</span>
           </button>
-          <button
-            type="button"
-            className={source === "openai" ? "selected" : ""}
-            onClick={() => setSource("openai")}
-          >
-            <Sparkles size={21} />
-            <strong>GPT por prompt</strong>
-            <span>Descreva o que quer encontrar</span>
-          </button>
+          {([
+            ["openai", "OpenAI / ChatGPT", "Responses API"],
+            ["gemini", "Google Gemini", "Gemini API"],
+            ["claude", "Anthropic Claude", "Messages API"],
+          ] as const).map(([provider, name, apiName]) => (
+            <button
+              key={provider}
+              type="button"
+              className={source === provider ? "selected" : ""}
+              onClick={() => setSource(provider)}
+            >
+              <Sparkles size={21} />
+              <strong>{name}</strong>
+              <span>{apiName} · {me.capabilities[provider] ? "Configurada" : "Não configurada"}</span>
+            </button>
+          ))}
         </div>
         <label>
           Quais imagens?
@@ -986,10 +1267,9 @@ export function PredictModal({
           </>
         ) : (
           <>
-            {!me.capabilities.openai && (
+            {!me.capabilities[source] && (
               <div className="inline-error">
-                O administrador precisa configurar OPENAI_API_KEY e OPENAI_MODEL
-                no servidor.
+                O administrador precisa configurar a chave e o modelo deste provedor na página IAs.
               </div>
             )}
             <label>
@@ -1006,8 +1286,7 @@ export function PredictModal({
             <div className="info-banner">
               <Sparkles size={18} />
               <p>
-                As imagens serão enviadas à OpenAI. Uso cobrado pela API,
-                separado do ChatGPT. As coordenadas precisam de revisão humana.
+                As imagens serão enviadas ao provedor selecionado, com cobrança separada da assinatura do serviço. As coordenadas precisam de revisão humana.
               </p>
             </div>
           </>
@@ -1026,8 +1305,8 @@ export function PredictModal({
           <Button
             busy={busy}
             disabled={
-              source === "openai"
-                ? !me.capabilities.openai || !prompt.trim()
+              source !== "local"
+                ? !me.capabilities[source] || !prompt.trim()
                 : !bindings.data?.length
             }
           >
@@ -1037,6 +1316,10 @@ export function PredictModal({
       </form>
     </Modal>
   );
+}
+
+function aiProviderName(source: unknown) {
+  return source === "gemini" ? "Gemini" : source === "claude" ? "Claude" : "OpenAI";
 }
 
 function ExportModal({
@@ -1354,7 +1637,7 @@ export function JobsPanel({
                   <Download size={22} />
                 ) : job.kind === "import" ? (
                   <FileArchive size={22} />
-                ) : job.config.source === "openai" ? (
+                ) : job.config.source !== "local" ? (
                   <Sparkles size={22} />
                 ) : (
                   <Cpu size={22} />
@@ -1367,8 +1650,8 @@ export function JobsPanel({
                       ? "Exportação YOLO"
                       : job.kind === "import"
                         ? "Importação de imagens ZIP"
-                        : job.config.source === "openai"
-                          ? "Pré-anotação com GPT"
+                        : job.config.source !== "local"
+                          ? `Pré-anotação com ${aiProviderName(job.config.source)}`
                           : "Pré-anotação com modelo local"}
                   </strong>
                   <Badge status={job.status} />
@@ -1533,7 +1816,8 @@ function ProjectSettings({ project }: { project: Project }) {
     [description, setDescription] = useState(project.description),
     [prompt, setPrompt] = useState(project.prompt),
     [email, setEmail] = useState(""),
-    [busy, setBusy] = useState(false);
+    [busy, setBusy] = useState(false),
+    [deletingProject, setDeletingProject] = useState(false);
   const members = useQuery({
     queryKey: ["members", project.id],
     queryFn: () =>
@@ -1541,6 +1825,7 @@ function ProjectSettings({ project }: { project: Project }) {
   });
   const client = useQueryClient(),
     toast = useToast();
+  const navigate = useNavigate();
   const refresh = async () => {
     await client.invalidateQueries({ queryKey: ["project", project.id] });
     void client.invalidateQueries({ queryKey: ["projects"] });
@@ -1623,7 +1908,7 @@ function ProjectSettings({ project }: { project: Project }) {
             />
           </label>
           <label>
-            Prompt padrão para GPT
+            Prompt padrão para IA
             <textarea
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
@@ -1700,7 +1985,33 @@ function ProjectSettings({ project }: { project: Project }) {
             {project.archived ? "Restaurar projeto" : "Arquivar projeto"}
           </Button>
         </div>
+        {project.archived && (
+          <div className="panel archive-panel delete-project-panel">
+            <Trash2 size={24} />
+            <h3>Excluir projeto permanentemente</h3>
+            <p>Remove imagens, anotações, labels e execuções deste projeto.</p>
+            <Button variant="danger" onClick={() => setDeletingProject(true)}>
+              Excluir projeto
+            </Button>
+          </div>
+        )}
       </div>
+      {deletingProject && (
+        <DeleteConfirm
+          name={project.name}
+          kind="Projeto"
+          detail="Todas as imagens, anotações, labels e execuções serão removidas. Esta ação não pode ser desfeita."
+          endpoint={`/projects/${project.id}`}
+          requireName
+          onClose={() => setDeletingProject(false)}
+          onDeleted={() => {
+            setDeletingProject(false);
+            client.removeQueries({ queryKey: ["project", project.id] });
+            void client.invalidateQueries({ queryKey: ["projects"] });
+            navigate("/");
+          }}
+        />
+      )}
     </div>
   );
 }

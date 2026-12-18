@@ -12,6 +12,7 @@ import {
 import {
   ArrowRight,
   Box,
+  BrainCircuit,
   ChevronRight,
   Cpu,
   FolderKanban,
@@ -27,6 +28,7 @@ import { Brand, Button, Loading, ToastProvider } from "./ui";
 import { Dashboard } from "./Dashboard";
 import { ProjectPage } from "./Project";
 import { ModelsPage, TeamPage } from "./Management";
+import { AISettingsPage } from "./AISettings";
 
 const Editor = lazy(() =>
   import("./Editor").then((module) => ({ default: module.Editor })),
@@ -240,10 +242,16 @@ function Shell({ me }: { me: Me }) {
             <span>Modelos</span>
           </NavLink>
           {me.user.is_admin && (
-            <NavLink to="/team">
-              <Users size={19} />
-              <span>Equipe</span>
-            </NavLink>
+            <>
+              <NavLink to="/ai">
+                <BrainCircuit size={19} />
+                <span>IAs</span>
+              </NavLink>
+              <NavLink to="/team">
+                <Users size={19} />
+                <span>Equipe</span>
+              </NavLink>
+            </>
           )}
         </nav>
         <div className="sidebar-note">
@@ -289,7 +297,9 @@ function Shell({ me }: { me: Me }) {
                 ? "Modelos"
                 : location.pathname.startsWith("/team")
                   ? "Equipe"
-                  : "Projetos"}
+                  : location.pathname.startsWith("/ai")
+                    ? "IAs"
+                    : "Projetos"}
             </span>
             {isEditor && (
               <>
@@ -319,6 +329,7 @@ function Shell({ me }: { me: Me }) {
               element={<Editor me={me} />}
             />
             <Route path="/models" element={<ModelsPage me={me} />} />
+            {me.user.is_admin && <Route path="/ai" element={<AISettingsPage />} />}
             <Route path="/team" element={<TeamPage me={me} />} />
             <Route path="*" element={<Dashboard />} />
           </Routes>

@@ -7,11 +7,13 @@ import {
   KeyRound,
   Plus,
   Shield,
+  Trash2,
   Upload,
   UserPlus,
   Users,
 } from "lucide-react";
 import { api, errorMessage, json } from "./api";
+import { DeleteConfirm } from "./DeleteConfirm";
 import type { DetectionModel, Me, User } from "./types";
 import {
   Badge,
@@ -30,6 +32,8 @@ export function ModelsPage({ me }: { me: Me }) {
     refetchInterval: 5000,
   });
   const [upload, setUpload] = useState(false);
+  const [deleting, setDeleting] = useState<DetectionModel | null>(null);
+  const client = useQueryClient();
   return (
     <>
       <div className="page-heading">
@@ -107,6 +111,15 @@ export function ModelsPage({ me }: { me: Me }) {
                   Validando entrada, saída e inferência em CPU…
                 </p>
               )}
+              {me.user.is_admin && (
+                <Button
+                  variant="danger"
+                  onClick={() => setDeleting(model)}
+                  aria-label={`Excluir modelo ${model.name}`}
+                >
+                  <Trash2 size={15} /> Excluir modelo
+                </Button>
+              )}
             </div>
           ))}
         </div>
@@ -137,6 +150,20 @@ export function ModelsPage({ me }: { me: Me }) {
         </div>
       </div>
       {upload && <UploadModel onClose={() => setUpload(false)} />}
+      {deleting && (
+        <DeleteConfirm
+          name={deleting.name}
+          kind="Modelo"
+          detail="O arquivo e os vínculos com projetos serão removidos. Sugestões já geradas permanecem no histórico."
+          endpoint={`/models/${deleting.id}`}
+          onClose={() => setDeleting(null)}
+          onDeleted={() => {
+            setDeleting(null);
+            void client.invalidateQueries({ queryKey: ["models"] });
+            void client.invalidateQueries({ queryKey: ["bindings"] });
+          }}
+        />
+      )}
     </>
   );
 }

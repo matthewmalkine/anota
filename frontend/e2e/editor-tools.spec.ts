@@ -64,6 +64,8 @@ test("drawing stays active after drawing and touching an existing box", async ({
   await page.mouse.up();
   await expect(page.locator(".object-row")).toHaveCount(1);
   await expect(drawTool).toHaveClass(/active/);
+  await page.locator(".object-main").first().click();
+  await expect(drawTool).toHaveClass(/active/);
   await page.touchscreen.tap(
     bounds.x + bounds.width * 0.3,
     bounds.y + bounds.height * 0.45,

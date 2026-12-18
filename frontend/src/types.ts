@@ -25,6 +25,7 @@ export type Label = {
   color: string;
   class_index: number;
   archived: boolean;
+  hotkey: string | null;
 };
 export type Box = {
   id: string;
@@ -101,6 +102,8 @@ export type Me = {
   user: User;
   capabilities: {
     openai: boolean;
+    gemini: boolean;
+    claude: boolean;
     openai_model: string;
     upload_max_mb: number;
     zip_max_mb: number;

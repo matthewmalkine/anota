@@ -112,7 +112,7 @@ function EditorWorkspace({
     [activeLabel, setActiveLabel] = useState(
       labels.find((l) => !l.archived)?.id || "",
     );
-  const [tool, setTool] = useState<Tool>("draw"),
+  const [tool, setTool] = useState<Tool>("select"),
     [busy, setBusy] = useState(false),
     [predict, setPredict] = useState(false),
     [help, setHelp] = useState(false),
@@ -330,6 +330,19 @@ function EditorWorkspace({
       if (e.key.toLowerCase() === "b") setTool("draw");
       if (e.key.toLowerCase() === "v") setTool("select");
       if (e.key.toLowerCase() === "h") setTool("pan");
+      if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        const shortcut = active.find(
+          (label) => label.hotkey === e.key.toLowerCase(),
+        );
+        if (shortcut) {
+          setActiveLabel(shortcut.id);
+          if (selected && tool === "select") {
+            update(selected, { label_id: shortcut.id });
+          } else {
+            setTool("draw");
+          }
+        }
+      }
       if (e.key === "Escape") {
         setSelected(null);
         setDraft(null);
@@ -337,9 +350,13 @@ function EditorWorkspace({
       }
       if (e.key === "ArrowRight" && !e.ctrlKey) go(image.next_id);
       if (e.key === "ArrowLeft" && !e.ctrlKey) go(image.previous_id);
-      if (e.key === "0") fit();
       const number = Number(e.key);
-      if (number >= 1 && number <= 9 && active[number - 1]) {
+      if (
+        !active.some((label) => label.hotkey === e.key) &&
+        number >= 1 &&
+        number <= 9 &&
+        active[number - 1]
+      ) {
         setActiveLabel(active[number - 1].id);
         if (selected && tool === "select")
           update(selected, { label_id: active[number - 1].id });
@@ -412,6 +429,7 @@ function EditorWorkspace({
     if (draft && draft.width >= 1 && draft.height >= 1) {
       change([...boxes, draft]);
       setSelected(draft.id);
+      setTool("draw");
     }
     drawingStart.current = null;
     setDraft(null);
@@ -867,7 +885,13 @@ function EditorWorkspace({
                   <option value="">Selecionar execução…</option>
                   {image.predictions.map((p, i) => (
                     <option value={p.id} key={p.id}>
-                      {p.source === "openai" ? "GPT" : "Modelo"} ·{" "}
+                      {p.source === "gemini"
+                        ? "Gemini"
+                        : p.source === "claude"
+                          ? "Claude"
+                          : p.source === "openai"
+                            ? "GPT"
+                            : "Modelo"} ·{" "}
                       {p.boxes.length} caixas ·{" "}
                       {new Date(p.created_at * 1000).toLocaleTimeString(
                         "pt-BR",
@@ -924,10 +948,7 @@ function EditorWorkspace({
                   >
                     <button
                       className="object-main"
-                      onClick={() => {
-                        setSelected(box.id);
-                        setTool("select");
-                      }}
+                      onClick={() => setSelected(box.id)}
                     >
                       <span
                         className="object-number"
