@@ -1,0 +1,14 @@
+.git
+.env
+.venv
+**/node_modules
+**/dist
+**/__pycache__
+**/.pytest_cache
+**/*.db
+data
+test-results
+frontend/test-results
+frontend/playwright-report
+**/*.tsbuildinfo
+**/*.egg-info

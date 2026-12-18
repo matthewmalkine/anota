@@ -1,0 +1,108 @@
+name: anota
+
+x-backend: &backend
+  image: anota-backend:local
+  build:
+    context: .
+    dockerfile: backend/Dockerfile
+  restart: unless-stopped
+  init: true
+  environment: &environment
+    DATABASE_URL: postgresql+psycopg://anota:${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no .env}@postgres:5432/anota
+    REDIS_URL: redis://redis:6379/0
+    DATA_DIR: /data
+    COOKIE_SECURE: ${COOKIE_SECURE:-false}
+    ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@anota.local}
+    ADMIN_NAME: ${ADMIN_NAME:-Administrador}
+    ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+    ZIP_MAX_MB: ${ZIP_MAX_MB:-1024}
+    ZIP_EXPANDED_MAX_MB: ${ZIP_EXPANDED_MAX_MB:-10240}
+    ZIP_MAX_ENTRIES: ${ZIP_MAX_ENTRIES:-20000}
+    OMP_NUM_THREADS: ${CPU_THREADS:-2}
+    MKL_NUM_THREADS: ${CPU_THREADS:-2}
+  volumes:
+    - images:/data
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  security_opt:
+    - no-new-privileges:true
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: anota
+      POSTGRES_USER: anota
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no .env}
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U anota -d anota"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  redis:
+    image: redis:7-alpine
+    command: [redis-server, --appendonly, 'yes']
+    restart: unless-stopped
+    volumes:
+      - queue:/data
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  migrate:
+    <<: *backend
+    restart: 'no'
+    command: [alembic, upgrade, head]
+  api:
+    <<: *backend
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+  worker:
+    <<: *backend
+    command: [celery, -A, app.worker.celery, worker, --loglevel=info, --concurrency=1]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+  scheduler:
+    <<: *backend
+    command: [celery, -A, app.worker.celery, beat, --loglevel=info, --schedule=/tmp/celerybeat-schedule]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+  web:
+    image: anota-web:local
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    restart: unless-stopped
+    ports:
+      - '${PORT:-8080}:8080'
+    depends_on:
+      api:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  database:
+  images:
+  queue:
